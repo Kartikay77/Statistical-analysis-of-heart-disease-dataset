@@ -1,63 +1,266 @@
 ---
-title: "Stat501_Project"
+title: "Statistical Analysis of Heart Disease Dataset"
 author: "Kartikay Gupta, Aaditree Jaisswal, Pranchal Agarwal, Jash Mitesh Dalal"
 date: "2023-12-07"
 output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
   pdf_document: default
   word_document: default
 ---
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = TRUE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 6
+)
+
+set.seed(3033)
 ```
 
-## R Markdown
+## Research Overview
 
-This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+This project applies statistical programming in R
+to investigate relationships between clinical
+characteristics and heart disease outcomes.
 
-When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+### Research Objectives
+
+- Perform exploratory data analysis on healthcare datasets.
+- Assess data quality, completeness, and consistency.
+- Apply statistical hypothesis testing and regression analysis.
+- Identify associations between clinical variables
+  and heart disease status.
+- Generate reproducible statistical reports and visualizations.
+
+### Project Background
+
+Originally developed as a STAT 501 group project
+at the University of Massachusetts Amherst in 2023.
+
+Independent extensions by Kartikay Gupta in December 2026
+focus on research data management, automated quality control,
+statistical programming, and reproducibility.
+
+This project uses secondary observational data
+and does not represent a randomized clinical trial.
 
 ```{r Heart disease}
 library(ggplot2)
-library(caret)#FOR SVM
 library(dplyr)
-library(ISLR)#FOR DESICION TREE
-library(tidyverse)
 library(broom)
-library(rstatix)
 library(corrgram)
+library(knitr)
 ```
 
 
-```{r Heart disease 1}
-df<-read.csv("C:/Users/Dell/Desktop/HeartHealthPrediction-master/heart.csv")
-df$Thal<-factor(df$Thal,levels =c("fixed","normal","reversable"),labels =  c(0,1,2))
+
+## Data Extraction and Preparation
+
+```{r data-extraction}
+df <- read.csv(
+  "/Users/kartikaygupta/Desktop/ML PROJECT/heart.csv",
+  stringsAsFactors = FALSE,
+  na.strings = c("", "NA", "?")
+)
+
+raw_df <- df
+
+cat("Total records:", nrow(df), "\n")
+cat("Total variables:", ncol(df), "\n")
+
+head(df)
 ```
+
+
+
+## Clinical Data Quality Control
+
+```{r clinical-data-quality}
+required_columns <- c(
+  "Age",
+  "Sex",
+  "ChestPain",
+  "RestBP",
+  "Chol",
+  "Fbs",
+  "RestECG",
+  "MaxHR",
+  "ExAng",
+  "Slope",
+  "Thal",
+  "Oldpeak",
+  "Target"
+)
+
+missing_columns <- setdiff(
+  required_columns,
+  names(df)
+)
+
+if (length(missing_columns) > 0) {
+  stop(
+    paste(
+      "Missing required columns:",
+      paste(missing_columns, collapse = ", ")
+    )
+  )
+}
+
+quality_report <- data.frame(
+  Variable = names(df),
+  Data_Type = sapply(df, function(x) class(x)[1]),
+  Missing_Count = colSums(is.na(df)),
+  Missing_Percentage = round(
+    colMeans(is.na(df)) * 100, 2
+  ),
+  Unique_Values = sapply(
+    df,
+    function(x) length(unique(na.omit(x)))
+  )
+)
+
+knitr::kable(
+  quality_report,
+  caption = "Clinical Data Quality Report"
+)
+```
+
+### Potential Data Quality Issues
+
+```{r quality-flags}
+quality_flags <- data.frame(
+  Source_Row = seq_len(nrow(df)),
+
+  Invalid_Age =
+    !is.na(df$Age) &
+    (df$Age <= 0 | df$Age > 120),
+
+  Invalid_Blood_Pressure =
+    !is.na(df$RestBP) & df$RestBP <= 0,
+
+  Invalid_Cholesterol =
+    !is.na(df$Chol) & df$Chol <= 0,
+
+  Invalid_Heart_Rate =
+    !is.na(df$MaxHR) & df$MaxHR <= 0,
+
+  Missing_Outcome = is.na(df$Target),
+
+  Invalid_Outcome =
+    !is.na(df$Target) &
+    !as.character(df$Target) %in% c("0", "1"),
+
+  Potential_Duplicate =
+    duplicated(df) |
+    duplicated(df, fromLast = TRUE)
+)
+
+quality_summary <- data.frame(
+  Total_Records = nrow(df),
+  Total_Variables = ncol(df),
+  Total_Missing_Values = sum(is.na(df)),
+  Potential_Duplicates =
+    sum(quality_flags$Potential_Duplicate),
+  Flagged_Records =
+    sum(rowSums(quality_flags[-1]) > 0)
+)
+
+knitr::kable(
+  quality_summary,
+  caption = "Data Quality Control Summary"
+)
+```
+
+
+## Data Quality Remediation
+
+```{r data-quality-remediation}
+df$Age[quality_flags$Invalid_Age] <- NA
+df$RestBP[quality_flags$Invalid_Blood_Pressure] <- NA
+df$Chol[quality_flags$Invalid_Cholesterol] <- NA
+df$MaxHR[quality_flags$Invalid_Heart_Rate] <- NA
+df$Target[quality_flags$Invalid_Outcome] <- NA
+```
+
+Measurements flagged as invalid under the illustrative
+quality control rules are treated as missing for analysis.
+The original source dataset is preserved in raw_df.
+
+Potential duplicate records are flagged for review
+rather than automatically removed.
 
 
 ```{r Heart disease 2}
-df$ChestPain<-factor(df$ChestPain,levels=c("typical","asymptomatic","nonanginal","nontypical"),labels =  c(0,1,2,3))
+## Data Cleaning and Standardization
+
+df$Thal <- tolower(trimws(df$Thal))
+
+df$Thal[df$Thal == "reversable"] <- "reversible"
+
+df$Thal <- factor(
+  df$Thal,
+  levels = c("fixed", "normal", "reversible")
+)
+
+df$ChestPain <- tolower(trimws(df$ChestPain))
+
+df$ChestPain[df$ChestPain == "nontypical"] <- "atypical"
+
+df$ChestPain <- factor(
+  df$ChestPain,
+  levels = c(
+    "typical",
+    "asymptomatic",
+    "nonanginal",
+    "atypical"
+  )
+)
+
+str(df)
 ```
 
-HEATMAP: To perform correlation analysis to show the dependency of different factors on the
-presence of heart disease. Strong colour gradient in the heatmap indicate the factors that would be more influential in the prediction versus those that are light coloured would not have as much influence.
+HEATMAP: The correlation heatmap visualizes the strength and
+direction of pairwise linear relationships between
+numeric clinical variables.
+
+Correlation does not establish causality or directly
+measure predictive feature importance.
 
 ```{r Heart disease 3}
-x_matrix<- data.matrix(df)
-x_heatmap<- heatmap(x_matrix, Rowv=NA, Colv=NA, scale="column", margins=c(5,10))
+## Exploratory Data Analysis
+
+### Correlation Analysis
+numeric_data <- df %>%
+  dplyr::select(
+    Age, RestBP, Chol, MaxHR, Oldpeak
+  )
+
+correlation_matrix <- cor(
+  numeric_data,
+  use = "pairwise.complete.obs"
+)
+
+heatmap(
+  correlation_matrix,
+  Rowv = NA,
+  Colv = NA,
+  scale = "none",
+  col = colorRampPalette(
+    c("blue", "white", "red")
+  )(100),
+  margins = c(8, 8),
+  main = "Correlation Between Numeric Clinical Variables"
+)
 ```
 
 
-```{r Heart disease}
-```
-
-Make more visually appealing.
-```{r Heart disease 4}
-x_heatmap<- heatmap(x_matrix, Rowv=NA, Colv=NA, col = cm.colors(256),scale="column", margins=c(5,10))
-```
-
-
-```{r Heart disease 5}
+```{r Heart-disease-5}
 summary(df)
 ```
 
@@ -67,21 +270,37 @@ sum(is.na(df))
 ```
 
 
-```{r Heart disease 7}
-df[is.na(df)] = 0
+```{r Heart-disease 7}
+missing_summary <- data.frame(
+  Variable = names(df),
+  Missing_Count = colSums(is.na(df)),
+  Missing_Percentage = round(
+    colMeans(is.na(df)) * 100, 2
+  )
+)
+
+knitr::kable(
+  missing_summary,
+  caption = "Missing Data Assessment After Standardization"
+)
 ```
 
 
-```{r Heart disease 8}
+Missing observations are retained as NA rather than
+automatically replaced with zero. Statistical analyses
+use available observations for each analysis, with
+missing-data exclusions documented where applicable.
+
+```{r Heart-disease 8}
 ```
 
 
-```{r Heart disease 9}
-pairs(df,lower.panel=NULL)
+```{r Heart-disease 9}
+pairs(numeric_data, lower.panel = NULL)
 ```
 
 
-```{r Heart disease 10}
+```{r Heart-disease 10}
 plot(x = df$Age,y = df$MaxHR,
      xlab = "Age",
      ylab = "MaxHeartRate",
@@ -98,13 +317,17 @@ legend("topright",legend = c("Disease","No Disease"), col = c("red","blue"),pch 
 ```
 
 
-```{r Heart disease 11}
-corrgram(df)
+```{r Heart-disease 11}
+corrgram(numeric_data)
 ```
 
 
 ```{r Heart disease 12}
-boxplot(df)
+boxplot(
+  numeric_data,
+  las = 2,
+  main = "Distribution of Numeric Clinical Variables"
+)
 ```
 
 
@@ -114,19 +337,93 @@ str(df)
 
 
 ```{r Heart disease 14}
-df[df$Sex == 0,]$Sex <- "F"
-df[df$Sex == 1,]$Sex <- "M"
-df$Sex<- as.factor(df$Sex)
-df$ChestPain<- as.factor(df$ChestPain)
-df$Fbs<- as.factor(df$Fbs)
-df$RestECG<- as.factor(df$RestECG)
-df$ExAng<- as.factor(df$ExAng)
-df$Slope<-as.factor(df$Slope)
-df$Thal<-as.factor(df$Thal)
-df$Target<-ifelse(test=df$Target == 0, yes="Healthy" , no="Unhealthy")
-df$Target<- as.factor(df$Target)
+## Clinical Variable Encoding
+df$Sex <- factor(
+  as.character(df$Sex),
+  levels = c("0", "1"),
+  labels = c("Female", "Male")
+)
+
+categorical_columns <- c(
+  "ChestPain", "Fbs", "RestECG",
+  "ExAng", "Slope", "Thal"
+)
+
+for (column in categorical_columns) {
+  if (column %in% names(df)) {
+    df[[column]] <- as.factor(df[[column]])
+  }
+}
+
+df$Target <- factor(
+  as.character(df$Target),
+  levels = c("0", "1"),
+  labels = c("Healthy", "Unhealthy")
+)
+
+df$Disease <- ifelse(
+  is.na(df$Target),
+  NA_integer_,
+  as.integer(df$Target == "Unhealthy")
+)
+
 str(df)
 ```
+
+
+```{r}
+## Baseline Participant Characteristics
+
+baseline_table <- df %>%
+  filter(!is.na(Target)) %>%
+  group_by(Target) %>%
+  summarise(
+    Participants = n(),
+
+    Age_N = sum(!is.na(Age)),
+    Age_Mean = mean(Age, na.rm = TRUE),
+    Age_SD = sd(Age, na.rm = TRUE),
+
+    Cholesterol_N = sum(!is.na(Chol)),
+    Cholesterol_Mean = mean(Chol, na.rm = TRUE),
+    Cholesterol_SD = sd(Chol, na.rm = TRUE),
+
+    Blood_Pressure_Mean = mean(RestBP, na.rm = TRUE),
+    Blood_Pressure_SD = sd(RestBP, na.rm = TRUE),
+
+    MaxHR_Mean = mean(MaxHR, na.rm = TRUE),
+    MaxHR_SD = sd(MaxHR, na.rm = TRUE),
+
+    .groups = "drop"
+  )
+
+knitr::kable(
+  baseline_table,
+  digits = 2,
+  caption = "Participant Characteristics by Disease Status"
+)
+```
+
+### Categorical Participant Characteristics
+
+```{r categorical-characteristics}
+categorical_table <- df %>%
+  filter(!is.na(Target)) %>%
+  count(Target, Sex, name = "Participants") %>%
+  group_by(Target) %>%
+  mutate(
+    Percentage = round(
+      Participants / sum(Participants) * 100, 2
+    )
+  ) %>%
+  ungroup()
+
+knitr::kable(
+  categorical_table,
+  caption = "Participant Distribution by Sex and Disease Status"
+)
+```
+
 
 
 ```{r Heart disease 15}
@@ -169,14 +466,22 @@ blood_pressure_ci  # Check confidence interval
 
 
 ```{r Heart disease 19}
-# 4. Estimating Population Proportion with Confidence Interval
-# Convert 'Healthy' and 'Unhealthy' to numeric (e.g., 0 and 1)
-df$Target <- ifelse(df$Target == "Healthy", 0, 1)
-# Check the 'Target' column after conversion
-head(df$Target)
-# Perform the proportion test for the presence of heart disease
-heart_disease_prop <- prop.test(sum(df$Target), length(df$Target))
+### Heart Disease Proportion and Confidence Interval
+
+valid_outcomes <- df$Disease[!is.na(df$Disease)]
+
+heart_disease_prop <- prop.test(
+  sum(valid_outcomes),
+  length(valid_outcomes),
+  conf.level = 0.95
+)
+
 heart_disease_prop
+
+cat(
+  "Observations included:",
+  length(valid_outcomes)
+)
 ```
 
 
@@ -191,14 +496,13 @@ chol_gender_ci  # Check confidence interval
 ```{r Heart disease 21}
 # 6. Estimating Difference Between Population Proportions with Confidence Interval
 # Example: Heart Disease presence between gender
-str(df$Target)
-str(df$Sex)
-unique(df$Target)
-unique(df$Sex)
-# Create a contingency table
-contingency_table <- table(df$Target, df$Sex)
-# Perform the proportion test for heart disease presence between genders
-heart_disease_gender_prop <- prop.test(contingency_table)
+contingency_table <- table(df$Sex, df$Target)
+
+heart_disease_gender_prop <- prop.test(
+  x = contingency_table[, "Unhealthy"],
+  n = rowSums(contingency_table)
+)
+
 heart_disease_gender_prop
 ```
 ```{r}
@@ -213,7 +517,7 @@ levels(df$Sex)  # Check levels of the 'Sex' variable
 # Example: Hypothesis test for mean cholesterol levels
 # 1. Population Mean Hypothesis Test - Serum Cholesterol
 # Null Hypothesis: Population mean serum cholesterol = 246 mg/dl
-# Alternative Hypothesis: Average age with heart disease $\neq$ Average age without heart disease
+# Alternative Hypothesis: Population mean serum cholesterol != 246 mg/dL
 # Convert 'Chol' to numeric
 df$Chol <- as.numeric(df$Chol)
 
@@ -226,7 +530,6 @@ ggplot(df, aes(x = Chol)) +
 # 2. Population Proportion Hypothesis Test - Gender
 # Null Hypothesis: Proportion of males = 0.5 (50%)
 # Alternative Hypothesis: Proportion of males $\neq$ 0.5
-df$Sex <- factor(df$Sex, labels = c("Female", "Male"))
 ggplot(df, aes(x = Sex)) +
   geom_bar(fill = "lightgreen", color = "black") +
   labs(title = "Proportion of Males and Females", x = "Sex", y = "Count")
@@ -250,7 +553,49 @@ ggplot(df, aes(x = factor(Target), fill = factor(Fbs))) +
 ```
 
 
-```{r Heart disease 23}
+
+## Additional Statistical Hypothesis Tests
+
+```{r additional-hypothesis-tests}
+
+# 1. Population mean cholesterol
+cholesterol_mean_test <- t.test(
+  df$Chol,
+  mu = 246
+)
+
+cholesterol_mean_test
+
+# 2. Population proportion of males
+valid_sex <- na.omit(df$Sex)
+
+gender_proportion_test <- prop.test(
+  sum(valid_sex == "Male"),
+  length(valid_sex),
+  p = 0.5
+)
+
+gender_proportion_test
+
+# 3. Difference in mean age by disease status
+age_disease_test <- t.test(
+  Age ~ Target,
+  data = df
+)
+
+age_disease_test
+
+# 4. Association between fasting blood sugar
+# and heart disease status
+fbs_table <- table(df$Fbs, df$Target)
+
+fbs_disease_test <- fisher.test(fbs_table)
+
+fbs_disease_test
+```
+
+
+```{r anova-blood-pressure}
 # 8. Analysis of Variance (ANOVA)
 # Example: ANOVA for blood pressure among different chest pain types
 anova_model <- aov(RestBP ~ ChestPain, data = df)
@@ -259,5 +604,183 @@ summary(anova_model)  # Check ANOVA summary
 plot(anova_model)
 posthoc <- TukeyHSD(anova_model)
 print(posthoc)
+```
 
+
+```{r cholesterol-disease-ttest}
+# T-Test: Difference in Mean Cholesterol between Healthy and Unhealthy patients
+chol_target_ttest <- t.test(Chol ~ Target, data = df)
+print(chol_target_ttest)
+
+# Visualize it with a Boxplot
+ggplot(df, aes(x = factor(Target), y = Chol, fill = factor(Target))) +
+  geom_boxplot() +
+  labs(title = "Cholesterol Levels by Heart Disease Status",
+       x = "Heart Disease (0=No, 1=Yes)", y = "Cholesterol")
+
+```
+
+
+```{r cholesterol-results}
+cholesterol_summary <- df %>%
+  group_by(Target) %>%
+  summarise(
+    Observations = sum(!is.na(Chol)),
+    Mean_Cholesterol = mean(Chol, na.rm = TRUE),
+    SD_Cholesterol = sd(Chol, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+knitr::kable(cholesterol_summary, digits = 2)
+
+cat(
+  "P-value:",
+  round(chol_target_ttest$p.value, 4)
+)
+```
+
+
+### Interpretation of Cholesterol Analysis
+
+The cholesterol t-test evaluates whether mean cholesterol
+differs between participants with and without heart disease.
+
+A p-value greater than 0.05 indicates insufficient evidence
+to reject the null hypothesis at the 5% significance level.
+
+This does not establish that cholesterol has no predictive
+value or clinical relevance.
+
+
+
+## Multivariable Logistic Regression
+
+```{r multivariable-logistic-regression}
+clinical_model <- glm(
+  Disease ~ Age + Sex + Chol + RestBP + MaxHR,
+  data = df,
+  family = binomial(link = "logit")
+)
+
+summary(clinical_model)
+
+odds_ratio_table <- broom::tidy(
+  clinical_model,
+  exponentiate = TRUE,
+  conf.int = TRUE
+)
+
+knitr::kable(
+  odds_ratio_table,
+  digits = 4,
+  caption = "Adjusted Odds Ratios and 95% Confidence Intervals"
+)
+
+cat("Observations included:", nobs(clinical_model), "\n")
+
+cat(
+  "Observations excluded:",
+  nrow(df) - nobs(clinical_model),
+  "\n"
+)
+```
+
+### Statistical Interpretation
+
+Odds ratios quantify associations between clinical
+characteristics and heart disease status after adjustment
+for the other variables included in the model.
+
+These estimates describe observational associations and
+should not be interpreted as causal treatment effects.
+
+
+## Automated Research Report Generation
+
+```{r export-reports}
+report_dir <- "/Users/kartikaygupta/Desktop/ML PROJECT/reports"
+
+dir.create(
+  report_dir,
+  showWarnings = FALSE,
+  recursive = TRUE
+)
+
+write.csv(
+  quality_report,
+  file.path(report_dir, "data_quality_report.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  quality_summary,
+  file.path(report_dir, "data_quality_summary.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  quality_flags,
+  file.path(report_dir, "data_quality_flags.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  missing_summary,
+  file.path(report_dir, "missing_data_report.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  baseline_table,
+  file.path(report_dir, "baseline_characteristics.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  categorical_table,
+  file.path(report_dir, "categorical_characteristics.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  odds_ratio_table,
+  file.path(report_dir, "logistic_regression_results.csv"),
+  row.names = FALSE
+)
+
+cat("Reports saved to:", report_dir, "\n")
+
+print(list.files(report_dir))
+```
+
+
+## Research Data Safeguards
+
+- Preserve the original source dataset.
+- Document data transformations and quality checks.
+- Avoid exposing sensitive patient-level information.
+- Use aggregate reporting for external communication.
+- Review AI-assisted analytical code for accuracy.
+- Do not upload identifiable clinical research data
+  to unauthorized external AI services.
+
+## Study Limitations
+
+- The analysis uses secondary observational data.
+- Statistical associations do not establish causality.
+- Missing observations may affect statistical estimates.
+- Multiple statistical comparisons may increase the
+  probability of false-positive findings.
+- Predictive models require external validation.
+- This project is not a randomized clinical trial.
+
+## Reproducibility
+
+```{r reproducibility}
+capture.output(
+  sessionInfo(),
+  file = file.path(report_dir, "session_info.txt")
+)
+
+sessionInfo()
 ```
